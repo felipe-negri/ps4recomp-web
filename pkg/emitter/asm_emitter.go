@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"ps4-recomp/pkg/clifter"
 	"ps4-recomp/pkg/disasm"
 	"ps4-recomp/pkg/elfloader"
 	"ps4-recomp/pkg/lifter"
@@ -92,6 +93,12 @@ type AsmEmitter struct {
 	// UnresolvedDataNames lists the unresolved data imports, sorted, each as its name (the NID
 	// when the NID database does not know it) and importing library.
 	UnresolvedDataNames []string
+	// C selects the C backend (pkg/clifter, the web build): code chunks are C files and the
+	// shim stubs C functions. Nil emits ARM64 assembly.
+	C *clifter.Lifter
+	// CUnsupported counts, by opcode, the instructions the C backend did not lift.
+	CUnsupported map[string]int
+	cMu          sync.Mutex
 	// Warnings collects generation-time problems that do not stop the generation (the caller
 	// prints them in its summary).
 	Warnings []string
@@ -265,7 +272,11 @@ func (e *AsmEmitter) EmitAll(outDir string) ([]string, error) {
 	var buildFiles []string
 
 	mainPath := filepath.Join(outDir, "main.c")
-	if err := e.EmitMainRunner(mainPath); err != nil {
+	emitMain := e.EmitMainRunner
+	if e.C != nil {
+		emitMain = e.EmitWebMainRunner
+	}
+	if err := emitMain(mainPath); err != nil {
 		return nil, fmt.Errorf("failed to emit main.c: %w", err)
 	}
 	buildFiles = append(buildFiles, mainPath)
@@ -275,12 +286,19 @@ func (e *AsmEmitter) EmitAll(outDir string) ([]string, error) {
 		return nil, fmt.Errorf("failed to emit guest_image.bin: %w", err)
 	}
 
-	trampPath := filepath.Join(outDir, "trampoline_arm64.s")
-	if err := e.EmitTrampoline(trampPath); err != nil {
-		return nil, fmt.Errorf("failed to emit trampoline_arm64.s: %w", err)
+	if e.C == nil {
+		trampPath := filepath.Join(outDir, "trampoline_arm64.s")
+		if err := e.EmitTrampoline(trampPath); err != nil {
+			return nil, fmt.Errorf("failed to emit trampoline_arm64.s: %w", err)
+		}
+		buildFiles = append(buildFiles, trampPath)
 	}
-	buildFiles = append(buildFiles, trampPath)
 
+	if e.C != nil {
+		if err := e.EmitWebSources(outDir); err != nil {
+			return nil, err
+		}
+	}
 	codeFiles, err := e.EmitChunkedAsm(outDir, 15000)
 	if err != nil {
 		return nil, fmt.Errorf("failed to emit chunked assembly: %w", err)
@@ -292,7 +310,7 @@ func (e *AsmEmitter) EmitAll(outDir string) ([]string, error) {
 		return nil, fmt.Errorf("failed to emit guest_modules.c: %w", err)
 	}
 	buildFiles = append(buildFiles, modPath)
-	synthPath := strings.TrimSuffix(modPath, ".c") + "_synth.s"
+	synthPath := strings.TrimSuffix(modPath, ".c") + "_synth" + e.codeExt()
 	if _, err := os.Stat(synthPath); err == nil {
 		buildFiles = append(buildFiles, synthPath)
 	}
@@ -421,9 +439,13 @@ func (e *AsmEmitter) EmitChunkedAsm(outDir string, targetBudget int) ([]string, 
 				d = d.Clone()
 			}
 			for chunkIdx := range jobs {
-				chunkFileName := fmt.Sprintf("code_%03d.s", chunkIdx)
+				chunkFileName := fmt.Sprintf("code_%03d%s", chunkIdx, e.codeExt())
 				chunkPath := filepath.Join(outDir, chunkFileName)
-				if err := e.emitSingleAsmChunk(d, chunkPath, chunkIdx, chunks[chunkIdx], chunkInsts[chunkIdx]); err != nil {
+				emit := e.emitSingleAsmChunk
+				if e.C != nil {
+					emit = e.emitSingleCChunk
+				}
+				if err := emit(d, chunkPath, chunkIdx, chunks[chunkIdx], chunkInsts[chunkIdx]); err != nil {
 					chunkErrs[chunkIdx] = fmt.Errorf("failed to emit %s: %w", chunkFileName, err)
 				}
 			}
@@ -441,7 +463,7 @@ func (e *AsmEmitter) EmitChunkedAsm(outDir string, targetBudget int) ([]string, 
 			return nil, err
 		}
 		generatedFiles = append(generatedFiles,
-			filepath.Join(outDir, fmt.Sprintf("code_%03d.s", chunkIdx)),
+			filepath.Join(outDir, fmt.Sprintf("code_%03d%s", chunkIdx, e.codeExt())),
 			filepath.Join(outDir, fmt.Sprintf("code_%03d_reg.c", chunkIdx)))
 	}
 
@@ -561,7 +583,7 @@ func (e *AsmEmitter) emitSingleAsmChunk(d *disasm.Disassembler, path string, chu
 	}
 
 	// Chunk registration function in C (for dispatch table)
-	regFileName := strings.TrimSuffix(path, ".s") + "_reg.c"
+	regFileName := strings.TrimSuffix(path, e.codeExt()) + "_reg.c"
 	if err := e.emitChunkRegistration(regFileName, chunkIdx, chunkAddrs); err != nil {
 		return err
 	}
@@ -1025,7 +1047,18 @@ func (e *AsmEmitter) EmitGuestModules(path string) error {
 	}
 
 	// 2. Write synth_shims.s
-	synthPath := strings.TrimSuffix(path, ".c") + "_synth.s"
+	synthPath := strings.TrimSuffix(path, ".c") + "_synth" + e.codeExt()
+	if e.C != nil {
+		var sBuf bytes.Buffer
+		sBuf.WriteString("// Synthetic shims (C backend)\n#include \"recomp_c_lifter.h\"\n\n")
+		for _, entry := range synthList {
+			writeCShimStub(&sBuf, entry.addr, entry.shim)
+		}
+		for _, addr := range unresolvedSynth {
+			writeCShimStub(&sBuf, addr, unresolvedStubShim)
+		}
+		return writeFileIfChanged(synthPath, sBuf.Bytes())
+	}
 	var sBuf bytes.Buffer
 	sw := &sBuf
 	sw.WriteString("// Synthetic shims ARM64 bridge\n" + guestTextSection + "\n.p2align 2\n\n")

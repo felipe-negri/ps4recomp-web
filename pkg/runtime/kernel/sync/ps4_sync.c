@@ -455,7 +455,7 @@ static inline bool gm_cas(GuestMutex *m, uint64_t me, memory_order mo) {
 static bool gm_spin(GuestMutex *m, uint64_t me, uint64_t until) {
   do {
     for (int i = 0; i < 32; i++) {
-      __asm__ __volatile__("isb" ::: "memory");
+      RECOMP_SPIN_PAUSE();
       if (GM_OWNER(m) == 0 && gm_cas(m, me, memory_order_acquire)) return true;
     }
   } while (mach_absolute_time() < until);

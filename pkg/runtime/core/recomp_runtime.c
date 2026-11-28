@@ -196,20 +196,24 @@ static void crash_handler(int sig, siginfo_t *si, void *ucontext) {
 #endif
     crash_report_source(sig, si, ucontext);
     crash_report_host_registers(ucontext);
+#if defined(__APPLE__) || defined(__GLIBC__)
     void *callstack[64];
     int frames = backtrace(callstack, 64);
     fprintf(stderr, "Call stack (%d frames):\n", frames);
     backtrace_symbols_fd(callstack, frames, 2);
+#endif
   } else {
     fprintf(stderr,
             "\nFATAL: Signal %d at host address %p (no guest context)\n", sig,
             si->si_addr);
     crash_report_source(sig, si, ucontext);
     crash_report_host_registers(ucontext);
+#if defined(__APPLE__) || defined(__GLIBC__)
     void *callstack[64];
     int frames = backtrace(callstack, 64);
     fprintf(stderr, "Call stack (%d frames):\n", frames);
     backtrace_symbols_fd(callstack, frames, 2);
+#endif
   }
   fflush(stderr);
   exit(1);
@@ -412,6 +416,10 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
     }
   }
 
+#ifdef __EMSCRIPTEN__
+  // wasm64 linear memory is committed as it grows: the guest gets a small window by default.
+  if (guest_mem_sz == 0) guest_mem_sz = 0x40000000ULL; // 1 GB
+#endif
   if (guest_mem_sz == 0) {
     // PS4 virtual address space:
     // System managed / flexible memory covers 0 - 32GB (0x800000000ULL).
@@ -432,8 +440,18 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
 
   // HLE modules tell host pointers from guest addresses by range ([mem_base, mem_base + size)
   // vs. [0, size)), so the host mapping must lie above every guest address.
+#ifdef __EMSCRIPTEN__
+  // No address hint in wasm: aligning the block to its own (power of two) size puts it at or
+  // above guest_mem_sz. It comes fresh from sbrk at startup, so it is zero like an anonymous
+  // mapping (shortcut: not memset, which would commit the whole window).
+  uint64_t align = 1;
+  while (align < guest_mem_sz) align <<= 1;
+  uint8_t *mem = (uint8_t *)aligned_alloc(align, align);
+  if (!mem) mem = (uint8_t *)MAP_FAILED;
+#else
   uint8_t *mem = (uint8_t *)mmap((void *)(uintptr_t)guest_mem_sz, guest_mem_sz, PROT_READ | PROT_WRITE,
                                  MAP_ANON | MAP_PRIVATE, -1, 0);
+#endif
   if (mem == MAP_FAILED) {
     perror("mmap guest memory");
     free(ctx);

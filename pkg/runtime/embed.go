@@ -13,7 +13,7 @@ import (
 
 // FS embeds the complete runtime source code, headers, and modules.
 //
-//go:embed all:core all:kernel all:modules
+//go:embed all:core all:kernel all:modules all:web
 var FS embed.FS
 
 // Extract extracts the embedded runtime tree into destDir.

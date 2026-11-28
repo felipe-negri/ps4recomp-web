@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"ps4-recomp/pkg/clifter"
 	"regexp"
 	"runtime"
 	"slices"
@@ -54,6 +55,9 @@ type Config struct {
 	Debug bool
 	// TSO: acquire loads and release stores for non-stack guest memory (x86 memory ordering).
 	TSO bool
+	// Web emits C (pkg/clifter) instead of ARM64 assembly, for the Emscripten/wasm64 build;
+	// compilation is left to the web build script.
+	Web bool
 	// JSON emits progress as JSON lines on stdout; the human log goes to stderr.
 	JSON bool
 	// PatchFile is a shadPS4-format patch XML; Patches are the names of its sets to apply to
@@ -184,6 +188,7 @@ func ParseArgs(args []string) (*Config, error) {
 	fs.BoolVar(&cfg.Debug, "g", false, "Compile with debug symbols (short)")
 	fs.BoolVar(&cfg.TSO, "tso", cfg.TSO, "x86 memory ordering: acquire/release for non-stack guest memory")
 	fs.BoolVar(&cfg.JSON, "json", false, "Emit progress as JSON lines on stdout")
+	fs.BoolVar(&cfg.Web, "web", false, "Emit C for the web (Emscripten wasm64) backend instead of ARM64 assembly")
 	fs.StringVar(&cfg.PatchFile, "patches", "", "shadPS4-format patch XML applied before analysis")
 	fs.Var((*stringList)(&cfg.Patches), "patch", "Name of a patch set to apply (repeatable)")
 	fs.BoolVar(&cfg.Verbose, "verbose", cfg.Verbose, "Verbose logging")
@@ -574,6 +579,10 @@ func Execute(args []string) (err error) {
 	em.Workers = cfg.Jobs
 	em.Funcs = funcs
 	em.HLE = hle
+	if cfg.Web {
+		em.C = &clifter.Lifter{Known: knownFuncs}
+		cfg.Compile = false
+	}
 	cFiles, err := em.EmitAll(cfg.OutDir)
 	if err != nil {
 		return fmt.Errorf("failed to emit ARM64 assembly: %w", err)
@@ -590,6 +599,9 @@ func Execute(args []string) (err error) {
 	}
 	for _, w := range em.Warnings {
 		logf("             Warning: %s\n", w)
+	}
+	if cfg.Web {
+		logf("             C backend: %s\n", clifterSummary(em.CUnsupported))
 	}
 	logf("             Wrote %s\n", hlePath)
 	if patches != nil {
@@ -2299,4 +2311,31 @@ func findMinimp3(extraDirs ...string) string {
 		}
 	}
 	return ""
+}
+
+// clifterSummary describes the instructions the C backend could not lift, most frequent first.
+func clifterSummary(m map[string]int) string {
+	if len(m) == 0 {
+		return "every instruction lifted"
+	}
+	type kv struct {
+		op string
+		n  int
+	}
+	var list []kv
+	total := 0
+	for k, v := range m {
+		list = append(list, kv{k, v})
+		total += v
+	}
+	slices.SortFunc(list, func(a, b kv) int { return b.n - a.n })
+	var parts []string
+	for i, e := range list {
+		if i == 20 {
+			parts = append(parts, "...")
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s=%d", e.op, e.n))
+	}
+	return fmt.Sprintf("%d instructions not lifted: %s", total, strings.Join(parts, " "))
 }

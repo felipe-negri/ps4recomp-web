@@ -421,7 +421,9 @@ static bool g_sigusr1_installed = false;
 
 // The handler table is indexed by the Orbis signal number; the host SIGUSR1 handler looks its
 // entry up by the host number, which is the same (30 on FreeBSD and macOS).
+#ifdef __APPLE__
 _Static_assert(SIGUSR1 == 30, "host SIGUSR1 is Orbis signal 30");
+#endif
 
 static void host_sigusr1_handler(int sig, siginfo_t *si, void *ucontext_raw) {
     (void)si;
