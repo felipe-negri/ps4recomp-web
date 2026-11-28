@@ -6,6 +6,7 @@
 # Needs emcc on PATH (source emsdk_env.sh). JOBS (default nproc) bounds parallel compiles.
 # NATIVE=1 builds the same C with the host clang into <dir>/native/ps4_app instead (Linux x86-64
 # or arm64): the C backend and the non-Darwin runtime debugged with gdb.
+# PRELOAD_APP=<game folder> packs it as /app0 into ps4.data.
 set -euo pipefail
 DIR=$(cd "$1" && pwd); OPT=${2:--O2}
 cd "$DIR"
@@ -47,5 +48,7 @@ emcc $OPT $TFLAGS $OBJS -o "$OUT/ps4.html" \
   -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=8GB \
   -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPTHREAD_POOL_SIZE=8 \
   -sERROR_ON_UNDEFINED_SYMBOLS=1 -Wl,--error-limit=0 \
-  --preload-file "$DIR/guest_image.bin@/guest_image.bin"
+  --preload-file "$DIR/guest_image.bin@/guest_image.bin" \
+  ${PRELOAD_APP:+--preload-file "$PRELOAD_APP@/app0"} \
+  ${SHELL_FILE:+--shell-file "$SHELL_FILE"}
 echo "Built $OUT/ps4.html"
