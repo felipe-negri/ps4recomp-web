@@ -5,7 +5,8 @@
 # Input: the eboot.bin of a decrypted, extracted game folder (sce_sys/param.sfo next to it) or a
 # homebrew ELF. The whole program is recompiled ahead of time to C (C backend, pkg/clifter) and
 # then to wasm64; the game folder becomes /app0 inside the page's preloaded data.
-# Exit 2: not something this project can recompile (see the log).
+# Exit 2: not something this project can recompile (see the log). The "== [i/n]" stage lines
+# are shown by the hub as they are (Portuguese, like the other ports).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 name="$1"; input="$(realpath "$2")"
@@ -35,18 +36,18 @@ if [ -f "$(dirname "$input")/sce_sys/param.sfo" ]; then
 fi
 
 rm -rf "$work"; mkdir -p "$work"
-echo "== [1/3] recompiling x86-64 to C"
+echo "== [1/3] recompilando x86-64 para C"
 args=(build -web "$input" -o "$work/build")
 [ -n "$app" ] && args+=(--app-dir "$app")
 "$bin" "${args[@]}" 2>&1 | tee "$work/recomp.log" | grep -E '^\[ps4-recomp\]|C backend|Discovered|Error' || true
 [ "${PIPESTATUS[0]}" = 0 ] || { tail -20 "$work/recomp.log" >&2; exit 1; }
 
-echo "== [2/3] compiling WASM (wasm64)"
+echo "== [2/3] compilando WASM (wasm64)"
 # shellcheck disable=SC1091
 source "$EMSDK/emsdk_env.sh" > /dev/null 2>&1
 PRELOAD_APP="$app" "$root/scripts/build-web.sh" "$work/build" -O2 > "$work/web.log" 2>&1 || { tail -30 "$work/web.log" >&2; exit 1; }
 
-echo "== [3/3] publishing"
+echo "== [3/3] publicando"
 rm -rf "$out"; mkdir -p "$out"
 cp "$work/build/web/ps4.js" "$work/build/web/ps4.wasm" "$work/build/web/ps4.data" "$out/"
 cp "$work/build/web/ps4.html" "$out/index.html"
