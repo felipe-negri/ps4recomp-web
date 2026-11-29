@@ -301,7 +301,7 @@ func (c *cx) lift() {
 		return
 	}
 
-	if c.liftInt() || c.liftSSE() || c.liftX87() {
+	if c.liftInt() || c.liftSSE() || c.liftSSE2() || c.liftX87() || c.liftVEX() || c.liftBMI() {
 		return
 	}
 	c.fail("%s", in.String())

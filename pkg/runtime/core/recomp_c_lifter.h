@@ -196,6 +196,59 @@ static inline void cl_pshufhw(xmm_reg_t *d, const xmm_reg_t *s, u8 imm) {
 uint64_t recomp_rdtsc_web(void);
 void recomp_cpuid_web(GuestContext *ctx);
 
+// CMPPS/CMPSS predicates (imm 0-31, VEX range; the legacy forms use 0-7).
+static inline int cl_cmpf(double a, double b, unsigned p) {
+  int un = a != a || b != b;
+  int r;
+  switch (p & 7) {
+  case 0: r = !un && a == b; break;   // EQ
+  case 1: r = !un && a < b; break;    // LT
+  case 2: r = !un && a <= b; break;   // LE
+  case 3: r = un; break;              // UNORD
+  case 4: r = un || a != b; break;    // NEQ
+  case 5: r = un || !(a < b); break;  // NLT
+  case 6: r = un || !(a <= b); break; // NLE
+  default: r = !un; break;            // ORD
+  }
+  if (p & 8) { // EQ_UQ, NGE, NGT, FALSE, NEQ_OQ, GE, GT, TRUE: the 8-15 group
+    switch (p & 7) {
+    case 0: r = un || a == b; break;
+    case 1: r = un || !(a >= b); break;
+    case 2: r = un || !(a > b); break;
+    case 3: r = 0; break;
+    case 4: r = !un && a != b; break;
+    case 5: r = !un && a >= b; break;
+    case 6: r = !un && a > b; break;
+    default: r = 1; break;
+    }
+  }
+  return r; // 16-31 differ only in signalling, which the recompiler does not model
+}
+// ROUNDSS/ROUNDPS: imm bit 2 = use MXCSR.RC, else imm & 3.
+static inline double cl_round(GuestContext *ctx, double v, unsigned imm) {
+  unsigned m = (imm & 4) ? ((ctx->mxcsr >> 13) & 3) : (imm & 3);
+  switch (m) {
+  case 1: return __builtin_floor(v);
+  case 2: return __builtin_ceil(v);
+  case 3: return __builtin_trunc(v);
+  default: return __builtin_rint(v);
+  }
+}
+// IEEE half -> float (F16C VCVTPH2PS).
+static inline float cl_half(u16 h) {
+  u32 s = (u32)(h >> 15) << 31, e = (h >> 10) & 0x1f, m = h & 0x3ff, v;
+  if (e == 0) {
+    if (m == 0) v = s;
+    else {
+      e = 127 - 15 + 1;
+      while (!(m & 0x400)) { m <<= 1; e--; }
+      v = s | (e << 23) | ((m & 0x3ff) << 13);
+    }
+  } else if (e == 31) v = s | 0x7f800000 | (m << 13);
+  else v = s | ((e + 127 - 15) << 23) | (m << 13);
+  return cl_f32(v);
+}
+
 // Calls the recompiled function at guest address target (direct targets that are not functions
 // of the image, indirect calls and jumps).
 #define CL_DISPATCH(t) recomp_dispatch(ctx, (t))

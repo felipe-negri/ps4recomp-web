@@ -45,11 +45,20 @@ func gprOf(r x86asm.Reg) (gpr, bool) {
 	return gpr{}, false
 }
 
-func isXmm(r x86asm.Reg) bool { return r >= x86asm.X0 && r <= x86asm.X15 }
+func isXmm(r x86asm.Reg) bool { return (r >= x86asm.X0 && r <= x86asm.X15) || r == vexTmp }
 func isYmm(r x86asm.Reg) bool { return r >= x86asm.Y0 && r <= x86asm.Y15 }
 func isX87(r x86asm.Reg) bool { return r >= x86asm.F0 && r <= x86asm.F7 }
 
-func xmmName(r x86asm.Reg) string { return "ctx->xmm[" + strconv.Itoa(int(r-x86asm.X0)) + "]" }
+// vexTmp stands for the temporary "vt" of a VEX instruction lifted through its legacy form
+// (avx.go): XMM31 does not exist outside AVX-512, which the PS4 CPU lacks.
+const vexTmp = x86asm.X31
+
+func xmmName(r x86asm.Reg) string {
+	if r == vexTmp {
+		return "vt"
+	}
+	return "ctx->xmm[" + strconv.Itoa(int(r-x86asm.X0)) + "]"
+}
 
 func utype(bits int) string { return "u" + strconv.Itoa(bits) }
 func stype(bits int) string { return "s" + strconv.Itoa(bits) }

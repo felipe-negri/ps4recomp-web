@@ -146,9 +146,11 @@ func (e *AsmEmitter) EmitWebMainRunner(path string) error {
 	if err != nil {
 		return err
 	}
-	vfsInitArg := "NULL"
+	// The page preloads the game folder at /app0; PS4_APP_DIR points the native debug build at
+	// the folder on disk.
+	vfsInitArg := "getenv(\"PS4_APP_DIR\")"
 	if e.AppDir != "" {
-		vfsInitArg = "\"/app0\""
+		vfsInitArg = "(getenv(\"PS4_APP_DIR\") ? getenv(\"PS4_APP_DIR\") : \"/app0\")"
 	}
 	content := fmt.Sprintf(`#include "fns.h"
 #include "ps4_vfs.h"
